@@ -200,6 +200,8 @@ main :: () {
 
     random_seed(cast(u64) current_time_monotonic().low);
 
+    font: *Simp.Dynamic_Font;
+
     game: Game;
     reset(*game);
     last_time := seconds_since_init();
@@ -228,8 +230,10 @@ main :: () {
         if game.fall_timer >= FALL_SECONDS  step_down(*game);
 
         layout := layout_for_window(window_width, window_height);
-        font := Simp.get_font_at_size(cast([] u8) FONT_DATA, layout.cell_size);
-        assert(font != null, "Failed to load embedded font at size %", layout.cell_size);
+        if !font || font.character_height != layout.cell_size {
+            font = Simp.get_font_at_size(cast([] u8) FONT_DATA, layout.cell_size);
+            assert(font != null, "Failed to load embedded font at size %", layout.cell_size);
+        }
         draw(*game, layout, font);
         Simp.swap_buffers(window);
 
