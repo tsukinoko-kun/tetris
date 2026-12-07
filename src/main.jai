@@ -110,7 +110,7 @@ lock_piece :: (game: *Game) {
         full := true;
         for game.board[y]  if it == .EMPTY  full = false;
         if full {
-            for < row: y..1  game.board[row] = game.board[row - 1];
+            for < row: 1..y  game.board[row] = game.board[row - 1];
             for * game.board[0]  it.* = .EMPTY;
             cleared += 1;
         } else {
