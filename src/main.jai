@@ -1,9 +1,10 @@
 BOARD_WIDTH  :: 10;
 BOARD_HEIGHT :: 20;
-CELL_SIZE    :: 30;
-BOARD_X      :: 40;
-BOARD_Y      :: 40;
-SIDEBAR_X    :: BOARD_X + BOARD_WIDTH * CELL_SIZE + 40;
+MARGIN_CELLS  :: 1;
+SIDEBAR_CELLS :: 6;
+LAYOUT_WIDTH_CELLS  :: MARGIN_CELLS + BOARD_WIDTH + MARGIN_CELLS + SIDEBAR_CELLS;
+LAYOUT_HEIGHT_CELLS :: MARGIN_CELLS + BOARD_HEIGHT + MARGIN_CELLS;
+INITIAL_CELL_SIZE   :: 30;
 FALL_SECONDS :: 0.5;
 
 FONT_DATA :: #run read_entire_file(tprint("%../data/OpenSans-BoldItalic.ttf", #filepath));
@@ -109,7 +110,7 @@ lock_piece :: (game: *Game) {
         full := true;
         for game.board[y]  if it == .EMPTY  full = false;
         if full {
-            for < row: y..1  game.board[row] = game.board[row - 1];
+            for < row: 1..y  game.board[row] = game.board[row - 1];
             for * game.board[0]  it.* = .EMPTY;
             cleared += 1;
         } else {
@@ -138,44 +139,68 @@ handle_key :: (game: *Game, key: Input.Key_Code) {
     }
 }
 
-draw_cell :: (x: int, y: int, color: Vector4) {
-    x0 := cast(float) x + 1;
-    y0 := cast(float) y + 1;
-    Simp.immediate_quad(x0, y0, x0 + CELL_SIZE - 2, y0 + CELL_SIZE - 2, color);
+Layout :: struct {
+    cell_size: int;
+    board_x, board_y: int;
+    sidebar_x: int;
 }
 
-draw :: (game: *Game, font: *Simp.Dynamic_Font) {
+layout_for_window :: (width: s32, height: s32) -> Layout {
+    cell_size := max(1, min(width / LAYOUT_WIDTH_CELLS, height / LAYOUT_HEIGHT_CELLS));
+    origin_x := (width  - cell_size * LAYOUT_WIDTH_CELLS)  / 2;
+    origin_y := (height - cell_size * LAYOUT_HEIGHT_CELLS) / 2;
+    board_x := origin_x + MARGIN_CELLS * cell_size;
+    return .{
+        cell_size = cell_size,
+        board_x   = board_x,
+        board_y   = origin_y + MARGIN_CELLS * cell_size,
+        sidebar_x = board_x + (BOARD_WIDTH + MARGIN_CELLS) * cell_size,
+    };
+}
+
+draw_cell :: (layout: Layout, x: int, y: int, color: Vector4) {
+    x0 := cast(float) x + 1;
+    y0 := cast(float) y + 1;
+    Simp.immediate_quad(x0, y0, x0 + layout.cell_size - 2, y0 + layout.cell_size - 2, color);
+}
+
+draw :: (game: *Game, layout: Layout, font: *Simp.Dynamic_Font) {
     Simp.clear_render_target(0.1, 0.1, 0.15, 1);
     Simp.set_shader_for_color();
 
-    Simp.immediate_quad(BOARD_X, BOARD_Y, BOARD_X + BOARD_WIDTH * CELL_SIZE, BOARD_Y + BOARD_HEIGHT * CELL_SIZE, .{0.05, 0.05, 0.08, 1});
+    cs := layout.cell_size;
+    bx := layout.board_x;
+    by := layout.board_y;
+
+    Simp.immediate_quad(cast(float) bx, cast(float) by, cast(float) (bx + BOARD_WIDTH * cs), cast(float) (by + BOARD_HEIGHT * cs), .{0.05, 0.05, 0.08, 1});
 
     for row, y: game.board {
         for cell, x: row {
             if cell == .EMPTY continue;
-            draw_cell(BOARD_X + x * CELL_SIZE, BOARD_Y + y * CELL_SIZE, COLORS[cell - 1]);
+            draw_cell(layout, bx + x * cs, by + y * cs, COLORS[cell - 1]);
         }
     }
 
-    for piece_cells(game.current)  draw_cell(BOARD_X + it.x * CELL_SIZE, BOARD_Y + it.y * CELL_SIZE, COLORS[game.current.kind]);
+    for piece_cells(game.current)  draw_cell(layout, bx + it.x * cs, by + it.y * cs, COLORS[game.current.kind]);
 
-    Simp.draw_text(font, SIDEBAR_X, BOARD_Y + font.character_height, tprint("Score: %", game.score));
+    Simp.draw_text(font, layout.sidebar_x, by + font.character_height, tprint("Score: %", game.score));
 
-    preview_y := BOARD_Y + font.character_height * 2;
-    for SHAPES[game.next].cells  draw_cell(SIDEBAR_X + it.x * CELL_SIZE, preview_y + it.y * CELL_SIZE, COLORS[game.next]);
+    preview_y := by + font.character_height * 2;
+    for SHAPES[game.next].cells  draw_cell(layout, layout.sidebar_x + it.x * cs, preview_y + it.y * cs, COLORS[game.next]);
 
     Simp.immediate_flush();
 }
 
 main :: () {
-    window := create_window(SIDEBAR_X + 6 * CELL_SIZE, BOARD_Y * 2 + BOARD_HEIGHT * CELL_SIZE, "Tetris");
+    window_width  : s32 = LAYOUT_WIDTH_CELLS  * INITIAL_CELL_SIZE;
+    window_height : s32 = LAYOUT_HEIGHT_CELLS * INITIAL_CELL_SIZE;
+    window := create_window(window_width, window_height, "Tetris");
     Simp.prepare_window(window, wanted_msaa = 1);
     Simp.set_render_target(window, .LEFT_HANDED);
 
-    font := Simp.get_font_at_size(cast([] u8) FONT_DATA, 28);
-    assert(font != null, "Failed to load embedded font");
-
     random_seed(cast(u64) current_time_monotonic().low);
+
+    font: *Simp.Dynamic_Font;
 
     game: Game;
     reset(*game);
@@ -184,7 +209,13 @@ main :: () {
     while true {
         Input.update_window_events();
 
-        for Input.get_window_resizes() Simp.update_window(it.window);
+        for Input.get_window_resizes() {
+            Simp.update_window(it.window);
+            if it.window == window {
+                window_width  = it.width;
+                window_height = it.height;
+            }
+        }
 
         for Input.events_this_frame {
             if it.type == .QUIT return;
@@ -198,7 +229,12 @@ main :: () {
         last_time = now;
         if game.fall_timer >= FALL_SECONDS  step_down(*game);
 
-        draw(*game, font);
+        layout := layout_for_window(window_width, window_height);
+        if !font || font.character_height != layout.cell_size {
+            font = Simp.get_font_at_size(cast([] u8) FONT_DATA, layout.cell_size);
+            assert(font != null, "Failed to load embedded font at size %", layout.cell_size);
+        }
+        draw(*game, layout, font);
         Simp.swap_buffers(window);
 
         reset_temporary_storage();
